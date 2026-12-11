@@ -523,7 +523,7 @@ function updateStats() {
   const hot7 = active.filter(o => { const d = daysUntil(o.dueDate); return d >= 0 && d <= 7; });
   const alertArea = document.getElementById('alert-area');
   if (hot7.length) {
-    alertArea.innerHTML = `<div class="alert-banner alert-urgent">⚠️ <strong>${hot7.length} opportunit${hot7.length > 1 ? 'ies' : 'y'} closing within 7 days:</strong>&nbsp;${hot7.map(o => o.rfpNumber || o.title.substring(0,30)).join(' · ')}</div>`;
+    alertArea.innerHTML = `<div class="alert-banner alert-urgent">⚠️ <strong>${hot7.length} opportunit${hot7.length > 1 ? 'ies' : 'y'} closing within 7 days:</strong>&nbsp;${hot7.map(o => `<strong>${o.title}</strong> (${o.agency}${o.rfpNumber ? ' · ' + o.rfpNumber : ''})`).join(' &nbsp;·&nbsp; ')}</div>`;
   } else {
     alertArea.innerHTML = '';
   }
