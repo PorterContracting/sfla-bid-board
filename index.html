@@ -69,6 +69,17 @@
   .btn.danger { background: var(--red-bg); border-color: var(--red-border); color: var(--red-text); }
   .alert-banner { border-radius: var(--radius); padding: 11px 16px; margin-bottom: 14px; font-size: 13px; display: flex; align-items: center; gap: 10px; }
   .alert-urgent { background: var(--red-bg); border: 1px solid var(--red-border); color: var(--red-text); }
+  .alert-closing { display: block; max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
+  .alert-closing .alert-head { display: block; font-weight: 600; margin-bottom: 6px; }
+  .alert-closing ul { list-style: none; margin: 0; padding: 0; }
+  .alert-closing li { padding: 3px 0; line-height: 1.4; min-width: 0; }
+  .alert-closing li.alert-extra { display: none; }
+  .alert-closing.expanded li.alert-extra { display: list-item; }
+  .alert-closing a { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+  .alert-closing a:hover { text-decoration-thickness: 2px; }
+  .alert-closing .alert-sub { opacity: 0.85; }
+  .alert-closing .alert-toggle { margin-top: 6px; background: none; border: none; padding: 0; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+  .card.card-flash { border-color: var(--red-border); box-shadow: 0 0 0 3px var(--red-bg); }
   .alert-info { background: var(--green-bg); border: 1px solid var(--green-border); color: var(--green-text); }
   .card { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px 20px; margin-bottom: 12px; transition: border-color 0.15s; }
   .card:hover { border-color: var(--border2); }
@@ -145,6 +156,8 @@
   @media (max-width: 700px) {
     .stats-row { grid-template-columns: repeat(2, 1fr); }
     .topbar { height: auto; padding: 12px 16px; flex-direction: column; align-items: flex-start; gap: 8px; }
+    .topbar-right { flex-wrap: wrap; max-width: 100%; }
+    .card, .card * { overflow-wrap: anywhere; min-width: 0; }
     .card-top { flex-direction: column; }
     .card-actions { flex-direction: column; align-items: flex-start; }
   }
@@ -523,10 +536,54 @@ function updateStats() {
   const hot7 = active.filter(o => { const d = daysUntil(o.dueDate); return d >= 0 && d <= 7; });
   const alertArea = document.getElementById('alert-area');
   if (hot7.length) {
-    alertArea.innerHTML = `<div class="alert-banner alert-urgent">⚠️ <strong>${hot7.length} opportunit${hot7.length > 1 ? 'ies' : 'y'} closing within 7 days:</strong>&nbsp;${hot7.map(o => `<strong>${o.title}</strong> (${o.agency}${o.rfpNumber ? ' · ' + o.rfpNumber : ''})`).join(' &nbsp;·&nbsp; ')}</div>`;
+    const sorted = hot7.slice().sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''));
+    const LIMIT = 5;
+    const items = sorted.map((o, i) => {
+      const full = String(o.title || 'Untitled');
+      const short = full.length > 80 ? full.slice(0, 80).trimEnd() + '...' : full;
+      return `<li${i >= LIMIT ? ' class="alert-extra"' : ''}><a href="#card-${escHtml(o.id)}" title="${escHtml(full)}" data-id="${escHtml(o.id)}" onclick="jumpToCard(event, this.dataset.id)">${escHtml(short)}</a> <span class="alert-sub">(${escHtml(o.agency || '')}${o.agency ? ', ' : ''}${escHtml(fmtDate(o.dueDate))})</span></li>`;
+    }).join('');
+    const more = sorted.length > LIMIT
+      ? `<button type="button" class="alert-toggle" onclick="toggleClosingList(this)" data-count="${sorted.length}">Show all ${sorted.length}</button>`
+      : '';
+    const wasOpen = alertArea.querySelector('.alert-closing.expanded') ? ' expanded' : '';
+    alertArea.innerHTML = `<div class="alert-banner alert-urgent alert-closing${wasOpen}" role="alert">
+      <span class="alert-head">⚠️ ${hot7.length} opportunit${hot7.length > 1 ? 'ies' : 'y'} closing within 7 days</span>
+      <ul>${items}</ul>${more}</div>`;
+    if (wasOpen) { const b = alertArea.querySelector('.alert-toggle'); if (b) b.textContent = 'Show fewer'; }
   } else {
     alertArea.innerHTML = '';
   }
+}
+
+function escHtml(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function toggleClosingList(btn) {
+  const box = btn.closest('.alert-closing');
+  const open = box.classList.toggle('expanded');
+  btn.textContent = open ? 'Show fewer' : 'Show all ' + btn.dataset.count;
+}
+
+// Scroll to a bid's card from the closing-soon banner. If the card is hidden
+// by a filter, search or archive view, reset those so it shows.
+function jumpToCard(ev, id) {
+  if (ev) ev.preventDefault();
+  let card = document.getElementById('card-' + id);
+  if (!card) {
+    if (archiveMode) archiveMode = false;
+    const srch = document.getElementById('srch');
+    if (srch) srch.value = '';
+    activeFilter = 'all';
+    document.querySelectorAll('.pill').forEach(p => p.classList.toggle('active', /setFilter\(\s*'all'/.test(p.getAttribute('onclick') || '')));
+    render();
+    card = document.getElementById('card-' + id);
+  }
+  if (!card) return;
+  card.scrollIntoView({behavior: 'smooth', block: 'center'});
+  card.classList.add('card-flash');
+  setTimeout(() => card.classList.remove('card-flash'), 2000);
 }
 
 function archiveBid(id) {
