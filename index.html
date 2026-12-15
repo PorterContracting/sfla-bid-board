@@ -131,6 +131,15 @@
   .btn-archive.active { background: var(--amber-bg); border-color: var(--amber-border); color: var(--amber-text); font-weight: 600; }
   .arch-count { background: var(--amber-bg); color: var(--amber-text); border-radius: 20px; font-size: 10px; font-weight: 700; padding: 1px 6px; margin-left: 3px; }
   .archive-banner { display: none; background: var(--amber-bg); border: 1px solid var(--amber-border); color: var(--amber-text); border-radius: var(--radius-lg); padding: 10px 16px; margin-bottom: 14px; font-size: 13px; font-weight: 500; align-items: center; justify-content: space-between; gap: 12px; }
+  .card.card-cancelled { background: var(--bg2); border-left: 4px solid var(--text3); opacity: 0.72; filter: grayscale(1); }
+  .card-cancelled .card-title { text-decoration: line-through; color: var(--text2); }
+  .badge-cancelled { background: #6f6f69; color: #ffffff; letter-spacing: 0.04em; font-weight: 700; }
+  .badge-reissue { background: var(--blue-bg); border: 1px solid var(--blue-border); color: var(--blue-text); }
+  .badge-parks { background: var(--green-bg); border: 1px solid var(--green-border); color: var(--green-text); }
+  .badge-nokw { background: var(--bg3); border: 1px solid var(--border); color: var(--text2); }
+  .card-note { font-size: 12px; color: var(--text2); margin-bottom: 8px; }
+  .card-note a { color: var(--blue-text); font-weight: 600; }
+  .card-kw { font-size: 11px; color: var(--text2); margin-bottom: 8px; }
   .card-archived { border-left: 3px solid var(--amber-border); opacity: 0.82; }
   .saved-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green-text); opacity: 0; transition: opacity 0.4s; display: inline-block; }
   .saved-dot.show { opacity: 1; }
@@ -275,10 +284,16 @@
     <span class="pill" onclick="setFilter('mandatory-prebid',this)">Mandatory Pre-Bid</span>
     <span class="pill" onclick="setFilter('prebid-week',this)">Pre-Bid This Week</span>
     <span class="pill" onclick="setFilter('rfi-soon',this)">RFI Due Soon</span>
+    <span class="pill" onclick="setFilter('kw-parks',this)">Parks &amp; playgrounds</span>
+    <span class="pill" onclick="setFilter('kw-match',this)">Matches my keywords</span>
+    <span class="pill" onclick="setFilter('kw-none',this)">No keyword match</span>
+    <span class="pill" onclick="setFilter('reissued',this)">Reissued</span>
+    <span class="pill" onclick="setFilter('cancelled',this)">Cancelled</span>
     <input class="search-input" type="text" id="srch" placeholder="Search title, agency, RFP#..." oninput="render()">
     <select class="sort-select" id="sort-sel" onchange="render()">
       <option value="deadline">Sort: Deadline soonest</option>
       <option value="deadline-latest">Sort: Deadline latest</option>
+      <option value="keyword">Sort: Best keyword match</option>
       <option value="value">Sort: Est. value</option>
       <option value="county">Sort: County</option>
       <option value="added">Sort: Recently added</option>
@@ -461,11 +476,24 @@ function toast(msg, type) {
   setTimeout(() => t.classList.remove('show'), 2500);
 }
 
+const isCancelled = o => o.status === 'Cancelled';
+
+// Your own Archive/Restore click wins; otherwise cancelled bids archive themselves
+// once the scraper says their 7 days are up.
+function isArchived(o) {
+  return o.id in state.archived ? !!state.archived[o.id] : !!o.archived;
+}
+
+// 'YYYY-MM-DD' alone is read as UTC, which is the evening before in Florida.
+function localDate(ds) {
+  return new Date(/^\d{4}-\d{2}-\d{2}$/.test(ds) ? ds + 'T00:00:00' : ds);
+}
+
 function daysUntil(ds) {
   if (!ds) return 999;
-  const d = new Date(ds), now = new Date();
+  const d = localDate(ds), now = new Date();
   now.setHours(0,0,0,0); d.setHours(0,0,0,0);
-  return Math.ceil((d - now) / 86400000);
+  return Math.round((d - now) / 86400000);
 }
 
 function fmtDate(isoStr) {
@@ -476,7 +504,7 @@ function fmtDate(isoStr) {
 
 function dlPill(days, ds, time) {
   if (!ds) return '';
-  const d = new Date(ds);
+  const d = localDate(ds);
   let fmt = d.toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'});
   if (time) fmt += ' ' + time;
   if (days < 0) return `<span class="deadline-pill dl-hot">Expired ${fmt}</span>`;
@@ -521,7 +549,7 @@ function saveNote(id) {
 }
 
 function updateStats() {
-  const active = state.ops.filter(o => !state.archived[o.id]);
+  const active = state.ops.filter(o => !isArchived(o) && !isCancelled(o));
   document.getElementById('s-total').textContent = active.length;
   document.getElementById('s-yes').textContent   = active.filter(o => state.decisions[o.id] === 'yes').length;
   document.getElementById('s-maybe').textContent = active.filter(o => state.decisions[o.id] === 'maybe').length;
@@ -529,7 +557,7 @@ function updateStats() {
   const hot = active.filter(o => { const d = daysUntil(o.dueDate); return d >= 0 && d <= 14; }).length;
   document.getElementById('s-hot').textContent = hot;
 
-  const archCount = state.ops.filter(o => state.archived[o.id]).length;
+  const archCount = state.ops.filter(isArchived).length;
   const archBadge = document.getElementById('arch-count');
   if (archBadge) archBadge.textContent = archCount;
 
@@ -572,7 +600,8 @@ function jumpToCard(ev, id) {
   if (ev) ev.preventDefault();
   let card = document.getElementById('card-' + id);
   if (!card) {
-    if (archiveMode) archiveMode = false;
+    const target = state.ops.find(o => o.id === id);
+    archiveMode = !!target && isArchived(target);
     const srch = document.getElementById('srch');
     if (srch) srch.value = '';
     activeFilter = 'all';
@@ -595,7 +624,9 @@ function archiveBid(id) {
 }
 
 function unarchiveBid(id) {
-  delete state.archived[id];
+  const op = state.ops.find(o => o.id === id);
+  if (op && op.archived) state.archived[id] = false;
+  else delete state.archived[id];
   saveState();
   updateStats();
   render();
@@ -610,7 +641,7 @@ function toggleArchive() {
 function archiveAllExpired() {
   let count = 0;
   state.ops.forEach(o => {
-    if (!state.archived[o.id] && o.dueDate && daysUntil(o.dueDate) < 0) {
+    if (!isArchived(o) && !isCancelled(o) && o.dueDate && daysUntil(o.dueDate) < 0) {
       state.archived[o.id] = true;
       count++;
     }
@@ -632,13 +663,19 @@ function render() {
 
   let list;
   if (archiveMode) {
-    list = state.ops.filter(o => state.archived[o.id]);
+    list = state.ops.filter(isArchived);
   } else {
-    list = state.ops.filter(o => !state.archived[o.id]).filter(o => {
+    list = state.ops.filter(o => !isArchived(o)).filter(o => {
       if (activeFilter === 'yes') return state.decisions[o.id] === 'yes';
       if (activeFilter === 'no') return state.decisions[o.id] === 'no';
       if (activeFilter === 'maybe') return state.decisions[o.id] === 'maybe';
       if (activeFilter === 'undecided') return !state.decisions[o.id];
+      if (activeFilter === 'cancelled') return isCancelled(o);
+      if (activeFilter === 'reissued') return !!o.isReissue;
+      if (activeFilter === 'kw-parks') return o.keywordTier === 'parks';
+      if (activeFilter === 'kw-match') return o.keywordTier === 'parks' || o.keywordTier === 'match';
+      if (activeFilter === 'kw-none') return o.keywordTier === 'none';
+      if (['hot', 'mandatory-prebid', 'prebid-week', 'rfi-soon'].includes(activeFilter) && isCancelled(o)) return false;
       if (activeFilter === 'hot') { const d = daysUntil(o.dueDate); return d >= 0 && d <= 14; }
       if (activeFilter === 'mandatory-prebid') return o.preBidMandatory === true;
       if (activeFilter === 'prebid-week') { const d = daysUntil(o.preBidDate || ''); return d >= 0 && d <= 7; }
@@ -651,6 +688,7 @@ function render() {
 
   if (sort === 'deadline') list.sort((a,b) => daysUntil(a.dueDate) - daysUntil(b.dueDate));
   else if (sort === 'deadline-latest') list.sort((a,b) => daysUntil(b.dueDate) - daysUntil(a.dueDate));
+  else if (sort === 'keyword') list.sort((a,b) => (b.keywordScore||0) - (a.keywordScore||0) || daysUntil(a.dueDate) - daysUntil(b.dueDate));
   else if (sort === 'value') list.sort((a,b) => parseVal(b.value) - parseVal(a.value));
   else if (sort === 'county') list.sort((a,b) => a.county.localeCompare(b.county));
   else if (sort === 'added') list.sort((a,b) => (b.addedAt||'').localeCompare(a.addedAt||''));
@@ -668,22 +706,33 @@ function render() {
   board.innerHTML = list.map(o => {
     const dec = state.decisions[o.id] || null;
     const days = daysUntil(o.dueDate);
+    const gone = isCancelled(o);
+    const jump = (id, label) => `<a href="#card-${escHtml(id)}" data-id="${escHtml(id)}" onclick="jumpToCard(event, this.dataset.id)">${escHtml(label)}</a>`;
+    const notes = [
+      gone ? `Cancelled by the agency${o.cancelledDate ? ' on ' + fmtDate(o.cancelledDate) : ''}.${!archiveMode && o.archiveOn ? ' Moves to the Archive on ' + fmtDate(o.archiveOn) + '.' : ''}` : '',
+      o.reissuedAs ? 'Reissued as ' + jump(o.reissuedAs, o.reissuedAsNumber || 'new bid') + '.' : '',
+      o.reissueOf ? 'Reissue of ' + jump(o.reissueOf, o.reissueOfNumber || 'the original bid') + '.' : '',
+    ].filter(Boolean).join(' ');
+    const kws = (o.matchedKeywords || []);
     const countyBadge = {'palm-beach':'badge-pb','broward':'badge-br','miami-dade':'badge-md'};
-    return `<div class="card${dec ? ' dec-' + dec : ''}${archiveMode ? ' card-archived' : ''}" id="card-${o.id}">
+    return `<div class="card${dec ? ' dec-' + dec : ''}${archiveMode ? ' card-archived' : ''}${gone ? ' card-cancelled' : ''}" id="card-${o.id}">
   <div class="card-top">
-    <div class="card-title">${o.title}</div>
+    <div class="card-title">${escHtml(o.title)}</div>
     <div class="badges">
-      ${days >= 0 && days <= 7 ? '<span class="badge badge-hot">🔥 Hot — closing soon</span>' : days >= 0 && days <= 14 ? '<span class="badge badge-soon">Closing soon</span>' : '<span class="badge badge-open">Open</span>'}
+      ${gone ? '<span class="badge badge-cancelled">CANCELLED</span>' : days >= 0 && days <= 7 ? '<span class="badge badge-hot">🔥 Hot — closing soon</span>' : days >= 0 && days <= 14 ? '<span class="badge badge-soon">Closing soon</span>' : '<span class="badge badge-open">Open</span>'}
+      ${o.isReissue ? '<span class="badge badge-reissue">Reissued</span>' : ''}
+      ${o.keywordTier === 'parks' ? '<span class="badge badge-parks">Parks / playground</span>' : o.keywordTier === 'none' ? '<span class="badge badge-nokw">No keyword match</span>' : ''}
       <span class="badge ${countyBadge[o.county]}">${CN[o.county]}</span>
       ${o.bidBondRequired === true ? `<span class="badge badge-bond">Bond: ${o.bidBondAmount || 'Required'}</span>` : o.bidBondRequired === false ? '<span class="badge badge-no-bond">No Bond</span>' : ''}
     </div>
   </div>
+  ${notes ? `<div class="card-note">${notes}</div>` : ''}
   <div class="card-meta">
-    <span class="meta"><svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>${o.agency}</span>
-    <span class="meta"><svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>${dlPill(days, o.dueDate, o.dueTime)}</span>
+    <span class="meta"><svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>${escHtml(o.agency)}</span>
+    <span class="meta"><svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>${gone ? '<span class="deadline-pill">Was due ' + fmtDate(o.dueDate) + '</span>' : dlPill(days, o.dueDate, o.dueTime)}</span>
     <span class="meta"><svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>${o.type}</span>
     ${o.value ? `<span class="meta"><svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>${o.value}</span>` : ''}
-    ${o.rfpNumber ? `<span class="meta"><svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/></svg>${o.rfpNumber}</span>` : ''}
+    ${o.rfpNumber ? `<span class="meta"><svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/></svg>${escHtml(o.rfpNumber)}</span>` : ''}
   </div>
   <div class="card-dates">
     <div class="date-row">
@@ -691,7 +740,7 @@ function render() {
       <span class="date-val">${o.preBidDate ? fmtDate(o.preBidDate) + (o.preBidTime ? ' &nbsp;·&nbsp; ' + o.preBidTime : '') : '<span class="date-not-spec">Not found in documents</span>'}</span>
       ${o.preBidMandatory === true ? '<span class="badge-mandatory">Mandatory</span>' : o.preBidMandatory === false ? '<span class="badge-optional">Optional</span>' : o.preBidDate ? '<span class="date-not-spec">Mandatory: not found in documents</span>' : ''}
     </div>
-    ${o.preBidDate ? `<div class="date-row"><span class="date-lbl"></span><span class="date-val" style="font-size:11px;color:var(--text3);font-style:italic">${o.preBidLocation || 'Location: not found in documents'}</span></div>` : ''}
+    ${o.preBidDate ? `<div class="date-row"><span class="date-lbl"></span><span class="date-val" style="font-size:11px;color:var(--text3);font-style:italic">${escHtml(o.preBidLocation) || 'Location: not found in documents'}</span></div>` : ''}
     <div class="date-row">
       <span class="date-lbl">Bid Due</span>
       <span class="date-val">${o.dueDate ? fmtDate(o.dueDate) + (o.dueTime ? ' &nbsp;·&nbsp; ' + o.dueTime : ' &nbsp;·&nbsp; <span class="date-not-spec">time not found in documents</span>') : '<span class="date-not-spec">Not found in documents</span>'}</span>
@@ -706,10 +755,11 @@ function render() {
     </div>
     <div class="date-row">
       <span class="date-lbl">Contact</span>
-      <span class="date-val">${(o.contactName || o.contactEmail || o.contactPhone) ? `${[o.contactName, o.contactPhone].filter(Boolean).join(' &nbsp;·&nbsp; ')}${o.contactEmail ? (o.contactName || o.contactPhone ? ' &mdash; ' : '') + '<a class="card-link" href="mailto:' + o.contactEmail + '">' + o.contactEmail + '</a>' : ''}` : '<span class="date-not-spec">Not found in documents</span>'}</span>
+      <span class="date-val">${(o.contactName || o.contactEmail || o.contactPhone) ? `${[o.contactName, o.contactPhone].filter(Boolean).map(escHtml).join(' &nbsp;·&nbsp; ')}${o.contactEmail ? (o.contactName || o.contactPhone ? ' &mdash; ' : '') + '<a class="card-link" href="mailto:' + o.contactEmail + '">' + o.contactEmail + '</a>' : ''}` : '<span class="date-not-spec">Not found in documents</span>'}</span>
     </div>
   </div>
-  ${o.description ? `<div class="card-desc">${o.description}</div>` : ''}
+  ${o.description ? `<div class="card-desc">${escHtml(o.description)}</div>` : ''}
+  ${kws.length ? `<div class="card-kw">Keywords: ${escHtml(kws.slice(0, 8).join(', '))}${kws.length > 8 ? ' +' + (kws.length - 8) + ' more' : ''}</div>` : ''}
   ${o.source ? `<div class="card-source">Source: ${o.source}</div>` : ''}
   <div class="card-actions">
     <div class="dec-btns">
@@ -830,9 +880,9 @@ function deleteOpportunity() {
 }
 
 function exportCSV() {
-  const hdrs = ['Title','Agency','County','RFP Number','Due Date','Type','Value','Decision','Notes','Source','URL'];
+  const hdrs = ['Title','Agency','County','RFP Number','Status','Due Date','Type','Value','Decision','Notes','Source','URL'];
   const rows = state.ops.map(o => [
-    o.title, o.agency, CN[o.county] || o.county, o.rfpNumber || '', o.dueDate, o.type, o.value || '',
+    o.title, o.agency, CN[o.county] || o.county, o.rfpNumber || '', o.status || 'Open', o.dueDate, o.type, o.value || '',
     state.decisions[o.id] || 'Undecided',
     (state.notes[o.id] || '').replace(/\n/g,' ').replace(/"/g,"'"),
     o.source || '', o.url || ''
@@ -864,7 +914,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal()
 loadState();
 // Silently archive any bids whose due date has already passed
 state.ops.forEach(o => {
-  if (!state.archived[o.id] && o.dueDate && daysUntil(o.dueDate) < 0) {
+  if (!isArchived(o) && !isCancelled(o) && o.dueDate && daysUntil(o.dueDate) < 0) {
     state.archived[o.id] = true;
   }
 });
